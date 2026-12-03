@@ -1,7 +1,9 @@
 import { useConfirm } from '@/hooks/useConfirm';
 import { useGlobalStore } from '@/store/global';
+import { useSessionStore } from '@/store/session';
 import { SEALOS_DOMAIN, loadInitData } from '@/store/static';
 import { loader } from '@monaco-editor/react';
+import { Spin } from 'antd';
 import { throttle } from 'lodash';
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
@@ -28,6 +30,10 @@ Router.events.on('routeChangeError', () => NProgress.done());
 export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
   const { setScreenWidth, setLastRoute } = useGlobalStore();
+  const isSessionReady = useSessionStore((state) => state.isSessionReady);
+  const setSession = useSessionStore((state) => state.setSession);
+  const setSessionReady = useSessionStore((state) => state.setSessionReady);
+  const clearSession = useSessionStore((state) => state.clearSession);
   const { openConfirm, ConfirmChild } = useConfirm({
     title: 'Redirect Notice',
     content: 'This app cannot run standalone. Click confirm to open Sealos Desktop.'
@@ -35,27 +41,49 @@ export default function App({ Component, pageProps }: AppProps) {
 
   // app init
   useEffect(() => {
+    let active = true;
     NProgress.start();
+
+    try {
+      localStorage.removeItem('session');
+    } catch {
+      // ignore storage errors
+    }
 
     const response = createSealosApp();
 
     (async () => {
       try {
         const res = await sealosApp.getSession();
-        localStorage.setItem('session', JSON.stringify(res));
-      } catch (err) {
-        if (!process.env.NEXT_PUBLIC_MOCK_USER) {
-          localStorage.removeItem('session');
+        if (!active) return;
+        if (!res?.kubeconfig) {
+          throw new Error('Missing kubeconfig in desktop session');
+        }
+        setSession(res);
+      } catch {
+        if (!active) return;
+        if (process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_MOCK_USER) {
+          setSessionReady(true);
+        } else {
+          clearSession();
+          const targetDomain = SEALOS_DOMAIN || (await loadInitData())?.SEALOS_DOMAIN;
+          if (!active) return;
           openConfirm(() => {
-            window.open(`https://${SEALOS_DOMAIN}`, '_self');
+            if (targetDomain) {
+              window.open(`https://${targetDomain}`, '_self');
+            }
           })();
         }
+      } finally {
+        NProgress.done();
       }
     })();
-    NProgress.done();
 
-    return response;
-  }, [openConfirm]);
+    return () => {
+      active = false;
+      response?.();
+    };
+  }, [clearSession, openConfirm, setSession, setSessionReady]);
 
   // add resize event
   useEffect(() => {
@@ -91,7 +119,21 @@ export default function App({ Component, pageProps }: AppProps) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="icon" href="/favicon.ico" />
       </Head>
-      <Component {...pageProps} />
+      {isSessionReady ? (
+        <Component {...pageProps} />
+      ) : (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            height: '100vh',
+            width: '100vw'
+          }}
+        >
+          <Spin size="large" />
+        </div>
+      )}
       <ConfirmChild />
     </>
   );
