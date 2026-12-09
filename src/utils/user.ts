@@ -1,14 +1,10 @@
-export const getUserKubeConfig = () => {
-  let kubeConfig: string =
-    process.env.NODE_ENV === 'development' ? process.env.NEXT_PUBLIC_MOCK_USER || '' : '';
+import { useSessionStore } from '@/store/session';
 
-  try {
-    const store = localStorage.getItem('session');
-    if (!kubeConfig && store) {
-      kubeConfig = JSON.parse(store)?.kubeconfig;
-    }
-  } catch (err) {
-    err;
+export const getUserKubeConfig = () => {
+  const sessionKubeconfig = useSessionStore.getState().session?.kubeconfig ?? '';
+  if (sessionKubeconfig) {
+    return sessionKubeconfig;
   }
-  return kubeConfig;
+
+  return process.env.NODE_ENV === 'development' ? process.env.NEXT_PUBLIC_MOCK_USER || '' : '';
 };
